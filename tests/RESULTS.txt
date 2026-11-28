@@ -1,0 +1,36 @@
+MSC Look VR 0.1.0 validation
+
+Native compile: Zig 0.13.0, Windows x86_64 GNU target, C++17, warnings-as-errors.
+Managed compile: Roslyn 4.8.0, C# 3, .NET 3.5 reference APIs, warnings-as-errors.
+Core test execution: .NET 8 console runtime; Unity enum metadata only.
+
+PASS Native/managed ABI sizes
+PASS OpenVR translation flips only the Z axis
+PASS Identity and 180-degree rotations remain finite
+PASS Head yaw turns the Unity view in the correct direction
+PASS Head pitch and roll preserve handedness
+PASS Recenter removes yaw while preserving pitch
+PASS Looking vertically up does not create an undefined heading
+PASS Seated position is relative to the recenter origin
+PASS Head rotation preserves headset IPD
+PASS Repeated absolute pose conversion does not accumulate rotation
+PASS Asymmetric frustum maps its edges to the correct eye image
+PASS Near/far depth maps to Unity's expected projection range
+PASS Invalid projection data is rejected
+PASS Config creates rotation-only defaults
+PASS Config reads custom controls and seated lean
+PASS Config rejects NaN, bad ranges, invalid keys, duplicates and unknown settings
+16 test groups; 0 failed.
+
+PASS AMD64 / PE32+ DLL: MSCLookVR.dll
+PASS AMD64 / PE32+ DLL: MSCLookVRNative.dll
+PASS AMD64 / PE32+ DLL: MSCLookVR_openvr_api.dll
+PASS all 14 managed/Unity native entry points are exported
+PASS native imports have no Visual C++ redistributable DLL dependency
+PASS renamed bundled OpenVR DLL is byte-identical to Valve v2.5.1 win64
+PASS managed CLR 2 metadata; MSCLoader 1.4.2.410 reference; no MscModApi reference
+
+NOT RUN: Windows DLL loading, Unity graphics callbacks, SteamVR execution,
+MSC camera/rendering behavior, eye image orientation, GPU performance,
+Quest 3 display/head tracking, Steam Link streaming, or other installed mods.
+Windows rebuild scripts were reviewed but not executed on Windows.

@@ -1,0 +1,64 @@
+MSC LOOK VR 0.1.0 - EXPERIMENTAL
+Quest 3 through Steam Link / SteamVR; 64-bit Windows 10 or 11.
+MSCLoader 1.4.2. MscModApi.dll 1.4.3 can stay installed.
+
+This is a compiled prototype with source. Builds and automated math/config
+checks pass. It has NOT been run inside My Summer Car or a VR headset.
+It may need fixes after the first in-game test. Read README.md for limitations.
+
+INSTALL (CLOSE THE GAME FIRST)
+
+1. Copy GameFiles\Mods\MSCLookVR.dll into the actual Mods folder selected
+   when you installed MSCLoader. This may be the game's Mods folder or a
+   folder in Documents/AppData.
+
+2. Copy BOTH files from GameFiles\mysummercar_Data\Plugins\ into:
+      <your My Summer Car game folder>\mysummercar_Data\Plugins\
+   Create the Plugins folder if needed. Keep both native files together:
+      MSCLookVRNative.dll
+      MSCLookVR_openvr_api.dll
+   These do NOT go in Mods. Restart the game after copying them.
+
+3. In Steam, right-click My Summer Car > Properties > General.
+   Add this to Launch Options:
+      -force-d3d11
+   Remove an existing -force-d3d9 option if you have one.
+
+4. On Quest 3, connect Steam Link to your PC. Make sure SteamVR sees the
+   headset. Start MSC on the PC and load your save normally.
+
+5. Look forward while seated. With the MSC window focused, press F8.
+   You should see the stereo game world in the headset. Press F10 to
+   recenter. If SteamVR's dashboard is open, close it to see the world.
+
+CONTROLS
+
+F8  Toggle VR. Turning it on also reloads the configuration.
+F9  Toggle a floating view of the ordinary game screen for HUD and menus.
+F10 Recenter headset yaw and seated position. Look forward first.
+
+Keep using your normal keyboard, mouse, controller, or wheel. The headset
+adds looking around; it does not move the mouse or change interaction aim.
+The small gold dot, when available, shows your original mouse aim.
+The F9 panel uses the normal mouse; Quest controller interaction is not added.
+
+SETTINGS / PROBLEMS
+
+The first game load creates these in your actual Mods folder:
+  Assets\MSCLookVR\MSCLookVR.ini
+  Assets\MSCLookVR\MSCLookVR.log
+
+Rotation-only tracking is the default. Optional lean: TrackPosition=true.
+Upside-down eye image: change FlipEyes=true while VR is off, then press F8.
+Upside-down panel: change FlipPanel=false.
+Low frame rate: turn F9 off; lower ResolutionScale to 0.5; use a smaller
+desktop game window. Start with a 1280x720 desktop window for the panel.
+
+If VR fails, the log and the game's mysummercar_Data\output_log.txt are the
+useful files for the next fix. F8 turns VR off; removal is described below.
+
+UNINSTALL
+
+Close MSC. Remove only the three mod DLLs named above, from the same
+locations where you copied them. You can also remove Assets\MSCLookVR.
+Do not delete your entire Mods or Plugins folder. No save edits are made.
