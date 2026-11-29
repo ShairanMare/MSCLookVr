@@ -1,8 +1,8 @@
-MSC Look VR 0.1.0 validation
+MSC Look VR 0.1.1 validation
 
-Native compile: Zig 0.13.0, Windows x86_64 GNU target, C++17, warnings-as-errors.
-Managed compile: Roslyn 4.8.0, C# 3, .NET 3.5 reference APIs, warnings-as-errors.
-Core test execution: .NET 8 console runtime; Unity enum metadata only.
+Native Windows x64 and managed .NET 3.5 builds pass with warnings-as-errors.
+Core tests execute using .NET 8 and Unity enum metadata only.
+Native bridge-policy tests execute on Linux using g++ and the production policy header.
 
 PASS Native/managed ABI sizes
 PASS OpenVR translation flips only the Z axis
@@ -22,15 +22,27 @@ PASS Config reads custom controls and seated lean
 PASS Config rejects NaN, bad ranges, invalid keys, duplicates and unknown settings
 16 test groups; 0 failed.
 
+PASS GPU-event completion distinguishes S_FALSE from S_OK
+PASS failed/device-removed/unexpected GPU-event results fail closed
+PASS share formats remove typeless/sRGB views while preserving byte order
+PASS adapter matching compares both LUID fields
+4 native policy test groups; 0 failed. No GPU calls executed by these tests.
+
 PASS AMD64 / PE32+ DLL: MSCLookVR.dll
 PASS AMD64 / PE32+ DLL: MSCLookVRNative.dll
 PASS AMD64 / PE32+ DLL: MSCLookVR_openvr_api.dll
-PASS all 14 managed/Unity native entry points are exported
-PASS native imports have no Visual C++ redistributable DLL dependency
-PASS renamed bundled OpenVR DLL is byte-identical to Valve v2.5.1 win64
-PASS managed CLR 2 metadata; MSCLoader 1.4.2.410 reference; no MscModApi reference
+PASS compiled native ABI function returns 2; managed version requires ABI 2
+PASS all 15 managed/Unity native entry points are exported
+PASS bridge binary imports D3D11CreateDevice and CreateDXGIFactory1
+PASS no Visual C++ redistributable DLL import dependency
+PASS bundled OpenVR runtime is unchanged from 0.1.0 / Valve v2.5.1 win64
+PASS managed version 0.1.1.0 / CLR 2 / MSCLoader 1.4.2.410; no MscModApi reference
 
-NOT RUN: Windows DLL loading, Unity graphics callbacks, SteamVR execution,
-MSC camera/rendering behavior, eye image orientation, GPU performance,
-Quest 3 display/head tracking, Steam Link streaming, or other installed mods.
-Windows rebuild scripts were reviewed but not executed on Windows.
+NOT TESTED: actual D3D11 device creation, cross-device GPU copies/fences,
+Windows DLL loading, SteamVR execution, or the 0.1.1 patch in MSC/Quest 3.
+The GPU transfer and error-106 workaround require a Windows headset test.
+Windows PowerShell rebuild scripts were reviewed but not executed on Windows.
+
+Reported 0.1.0 behavior: game camera initialized and native Submit returned
+106 for both eyes. This confirms that part of the old integration loaded;
+it does not validate the replacement GPU bridge.

@@ -1,10 +1,21 @@
-MSC LOOK VR 0.1.0 - EXPERIMENTAL
+MSC LOOK VR 0.1.1 - EXPERIMENTAL
+Targeted patch for SteamVR Submit error 106 (SharedTexturesNotSupported).
 Quest 3 through Steam Link / SteamVR; 64-bit Windows 10 or 11.
 MSCLoader 1.4.2. MscModApi.dll 1.4.3 can stay installed.
 
 This is a compiled prototype with source. Builds and automated math/config
 checks pass. It has NOT been run inside My Summer Car or a VR headset.
 It may need fixes after the first in-game test. Read README.md for limitations.
+
+UPDATING FROM 0.1.0
+
+Close MSC completely. Replace BOTH MSCLookVR.dll in your Mods folder and
+MSCLookVRNative.dll in mysummercar_Data\Plugins with this version's files.
+Keep your existing configuration and MSCLookVR_openvr_api.dll (unchanged).
+Restart MSC and try F8 again. The two changed DLLs must be updated together.
+This patch creates SteamVR textures on a separate DXGI 1.1 device on the
+same GPU and copies the game's eye images there with GPU synchronization.
+If it still fails, send Assets\MSCLookVR\MSCLookVR.log from your Mods folder.
 
 INSTALL (CLOSE THE GAME FIRST)
 

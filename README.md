@@ -1,8 +1,20 @@
-# MSC Look VR 0.1.0 — experimental
+# MSC Look VR 0.1.1 — experimental
 
 A seated SteamVR view for **My Summer Car with MSCLoader 1.4.2**, intended for a **Meta Quest 3 connected through Steam Link** on 64-bit Windows 10/11. It adds headset rotation and stereoscopic world rendering while keeping the game's existing inputs. `MscModApi.dll` 1.4.3 is independent of this mod; no calls are made to that assembly and it is not bundled.
 
-**This is a compiled, untested-in-game prototype.** Compilation, binary structure checks, and 16 automated math/ABI/configuration test groups passed. MSC, a Windows graphics runtime, and a headset were unavailable during development. Successful loading, stereo output, latency, and compatibility with the game's cameras or other mods still require an actual PC/headset test. No working VR release is being claimed.
+**The 0.1.1 rendering patch remains untested in-game.** Compilation, binary structure checks, 16 automated math/ABI/configuration test groups, and four native transfer-policy test groups passed. A report from 0.1.0 confirmed that the mod initialized, selected the FPS camera, reached the native render callback, and received SteamVR Submit error 106 for both eyes. The 0.1.1 GPU transfer, stereo output, latency, and compatibility still require an actual Windows PC/headset test. No working VR release is being claimed.
+
+## 0.1.1: SteamVR Submit 106 patch
+
+OpenVR names error 106 `SharedTexturesNotSupported`. Its Submit documentation specifically requires a DXGI 1.1-or-newer factory before the graphics device is created. The reported error is consistent with the old Unity device not meeting that requirement; the screenshot alone does not prove the underlying device's factory version.
+
+This version creates a separate D3D11 export device using `CreateDXGIFactory1`. It matches the Unity GPU by both parts of its adapter LUID and verifies that the new device exposes a DXGI 1.1 factory parent. It creates typed, single-image, non-MSAA shared textures on that export device, opens them on the Unity device, and copies the eye images on Unity's render thread. A GPU event completes before SteamVR reads the results. A second event protects reuse after the previous export-device texture operations. The desktop panel uses the same route.
+
+This adds GPU transfers and a synchronization wait; performance needs testing. It never changes the game's original graphics-device creation or swap chain. The two devices deliberately use separate factories for this compatibility bridge; Microsoft cautions against mixing DXGI factory versions in one application, so this interoperability path particularly needs a real Windows GPU test.
+
+The error message now includes the actual compositor error name. `MSCLookVR.log` also records the GPU identity, original/export factory support, and any failing graphics operation with its HRESULT. The native policy tests check GPU-event completion handling, supported format normalization, and full GPU identity comparison; they do not create a graphics device or test the fix's runtime behavior.
+
+To update, close MSC completely and replace **both** `MSCLookVR.dll` in Mods and `MSCLookVRNative.dll` in the game's `mysummercar_Data/Plugins`. Keep the existing INI file. The bundled `MSCLookVR_openvr_api.dll` is unchanged from 0.1.0. Restart MSC before trying F8; the managed/native ABI is now version 2 and old/new DLLs must not be mixed.
 
 See [START_HERE.txt](START_HERE.txt) for installation. The ZIP includes ready-to-try Windows DLLs, all original source, and rebuild scripts. You do not need to compile the source to try the bundled build.
 
@@ -78,6 +90,8 @@ Common messages:
 | Render callback timeout | Check the Plugins path and restart; the legacy Unity callback needs an actual in-game test |
 | SteamVR Submit error 104 | SteamVR and MSC must use the same GPU; especially relevant on laptops |
 | Submit error 102 or 105 | Invalid texture / unsupported texture format; keep the log for a code fix |
+| Submit error 106 | SharedTexturesNotSupported; confirm both changed DLLs are version 0.1.1, then keep the new graphics diagnostics in MSCLookVR.log |
+| D3D11 share bridge error | Keep the logged operation, HRESULT, GPU identity and factory-support information; this identifies the failed transfer stage |
 | Upside-down view | Toggle `FlipEyes`; for the panel use `FlipPanel` |
 | Poor frame rate | Hide the F9 panel, reduce ResolutionScale, and lower desktop resolution/graphics settings |
 | Wrong view or missing scene layers | Check the logged camera path; set CameraName to the correct enabled camera; some effects need further integration |
@@ -91,9 +105,9 @@ The bundled managed DLL targets the legacy **CLR 2 / .NET Framework 3.5 API**, u
 
 The native DLL was cross-compiled for **x86_64 Windows** using Zig 0.13.0. OpenVR uses its flat C function tables (`IVRSystem_022`, `IVRCompositor_028`, `IVROverlay_027`) to avoid a compiler-specific C++ ABI boundary. The plugin converts both legacy D3D11 shader-resource-view pointers and newer resource pointers to an `ID3D11Texture2D` before submission.
 
-Per-frame work follows OpenVR's wait → render both eyes → submit sequence. `Submit` runs through Unity 5.0's `UnityRenderEvent(int)` callback on the render thread. A completion event prevents the next pose wait from overtaking the previous queued submit. Resources are retained until the callback completes or shutdown cancels the queued frame. This design has been compiled and reviewed; its real graphics-thread behavior remains untested.
+Per-frame work follows OpenVR's wait → render both eyes → GPU-copy to the DXGI 1.1 export device → submit sequence. `Submit` and both device contexts run through Unity 5.0's `UnityRenderEvent(int)` callback on the render thread. A CPU completion event prevents the next pose wait from overtaking the previous queued submit. GPU completion events protect cross-device reads and subsequent reuse. Resources are retained until the callback completes or shutdown cancels the queued frame. This design has been compiled and reviewed; its real graphics-thread behavior remains untested.
 
-Automated tests cover the native/managed structure sizes and offsets, coordinate handedness, identity/180° rotations, yaw/pitch/roll, recentering, eye separation, repeated absolute poses, asymmetric projection and depth, and configuration validation. Test output is included in `tests/RESULTS.txt`. These tests do not exercise a graphics device, the actual game, OpenVR execution, image orientation, or a headset.
+Automated tests cover the native/managed structure sizes and offsets, coordinate handedness, identity/180° rotations, yaw/pitch/roll, recentering, eye separation, repeated absolute poses, asymmetric projection and depth, and configuration validation. Four additional native policy test groups cover pending/completed/failed GPU-query results, RGBA/BGRA sharing formats, and adapter LUID comparisons. Test output is included in `tests/RESULTS.txt`. These tests do not exercise a graphics device, the actual game, OpenVR execution, image orientation, or a headset.
 
 ### Rebuild managed code on Windows
 
@@ -123,6 +137,8 @@ This uses the vendored OpenVR C header and writes the native DLL under GameFiles
 
 These are console tests of math, configuration, and managed/native layout. Their Unity dependency is limited to enum metadata; no Unity rendering calls are made.
 
+The native policy tests can be run from an x64 Visual Studio C++ tools environment with `scripts/Run-NativePolicyTests.ps1`. They are portable CPU tests and do not validate a GPU transfer.
+
 ## Upstream references
 
 - [MSCLoader 1.4.2 release](https://github.com/piotrulos/MSCModLoader/releases/tag/v1.4.2)
@@ -131,5 +147,8 @@ These are console tests of math, configuration, and managed/native layout. Their
 - [Unity 5.0 native plugin interface](https://docs.unity3d.com/500/Documentation/Manual/NativePluginInterface.html)
 - [Valve OpenVR compositor sequence](https://github.com/ValveSoftware/openvr/wiki/IVRCompositor_Overview)
 - [OpenVR SDK 2.5.1](https://github.com/ValveSoftware/openvr/tree/v2.5.1)
+- [Microsoft: opening resources shared between D3D11 devices](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-opensharedresource)
+- [Microsoft: CopyResource format and asynchronous-copy rules](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copyresource)
+- [Microsoft: CreateDXGIFactory1 requirements and limitations](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-createdxgifactory1)
 
 Original code is provided with complete source under GPL-3.0-only. Valve's header and runtime retain their own BSD-style license. This project is not affiliated with the game, MSCLoader, MscModApi, Meta, or Valve.

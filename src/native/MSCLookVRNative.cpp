@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include <cstdio>
 #include <cstring>
+#include <new>
+#include "D3D11ShareBridge.h"
 // Use the flat C function tables so the plugin is independent of MSVC C++ ABI.
 // The generated C header's MinGW-only bool typedef is not valid C++.
 #if defined(__WIN32)
@@ -53,6 +55,10 @@ volatile LONG requested = 0, completed = 0, callbacks = 0;
 bool initialized = false, queued = false, showHud = false;
 bool flipEyes = false, flipHud = true;
 int leftResult = 0, rightResult = 0, overlayResult = 0;
+int frameError = 0;
+// Keep the empty helper allocation for process lifetime. Release GPU objects
+// explicitly in Stop, never from a C++ static destructor under the loader lock.
+mscvr_bridge::D3D11ShareBridge* graphicsBridge = nullptr;
 vr::EColorSpace colorSpace = vr::EColorSpace_ColorSpace_Gamma;
 ID3D11Texture2D* leftTexture = nullptr;
 ID3D11Texture2D* rightTexture = nullptr;
@@ -70,6 +76,24 @@ void error(const char* message) {
 void release(ID3D11Texture2D*& texture) {
     if (texture) texture->Release();
     texture = nullptr;
+}
+
+const char* compositorErrorName(int code) {
+    switch (code) {
+    case 0: return "None";
+    case 1: return "RequestFailed";
+    case 100: return "IncompatibleVersion";
+    case 101: return "DoNotHaveFocus";
+    case 102: return "InvalidTexture";
+    case 103: return "IsNotSceneApplication";
+    case 104: return "TextureIsOnWrongDevice";
+    case 105: return "TextureUsesUnsupportedFormat";
+    case 106: return "SharedTexturesNotSupported";
+    case 107: return "IndexOutOfRange";
+    case 108: return "AlreadySubmitted";
+    case 109: return "InvalidBounds";
+    default: return "Unknown";
+    }
 }
 
 // Unity 5.0 can return an ID3D11ShaderResourceView from GetNativeTexturePtr.
@@ -130,10 +154,11 @@ void closeSession() {
     }
     overlayHandle = vr::k_ulOverlayHandleInvalid;
     if (compositor) compositor->ClearLastSubmittedFrame();
-    release(leftTexture); release(rightTexture); release(hudTexture);
     vrSystem = nullptr; compositor = nullptr; overlay = nullptr;
     if (initialized && shutdownFn) shutdownFn();
     initialized = false;
+    if (graphicsBridge) graphicsBridge->Reset();
+    release(leftTexture); release(rightTexture); release(hudTexture);
     InterlockedExchange(&completed, InterlockedCompareExchange(&requested, 0, 0));
     if (frameDone) SetEvent(frameDone);
 }
@@ -154,8 +179,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     return TRUE;
 }
 
-API int CALL MSCVR_GetAbiVersion() { return 1; }
+API int CALL MSCVR_GetAbiVersion() { return 2; }
 API const char* CALL MSCVR_LastError() { return errorText; }
+API const char* CALL MSCVR_GetGraphicsInfo() { return graphicsBridge ? graphicsBridge->Info() : ""; }
 API int CALL MSCVR_GetRenderCallbacks() { return InterlockedCompareExchange(&callbacks, 0, 0); }
 
 API int CALL MSCVR_Start() {
@@ -164,6 +190,8 @@ API int CALL MSCVR_Start() {
     if (!loadOpenVR()) return -1;
     if (!frameDone) frameDone = CreateEventW(nullptr, TRUE, TRUE, nullptr);
     if (!frameDone) { error("Cannot create the render synchronization event."); return -2; }
+    if (!graphicsBridge) graphicsBridge = new (std::nothrow) mscvr_bridge::D3D11ShareBridge();
+    if (!graphicsBridge) { error("Cannot allocate the graphics bridge helper."); return -5; }
     vr::EVRInitError code = vr::EVRInitError_VRInitError_None;
     initFn(&code, vr::EVRApplicationType_VRApplication_Scene, nullptr);
     if (code != vr::EVRInitError_VRInitError_None) { error(errorFn(code)); return static_cast<int>(code); }
@@ -197,7 +225,7 @@ API int CALL MSCVR_Start() {
         overlayResult = -1000 - static_cast<int>(code);
         overlay = nullptr;
     }
-    leftResult = rightResult = 0;
+    leftResult = rightResult = frameError = 0;
     errorText[0] = 0;
     return 0;
 }
@@ -257,9 +285,11 @@ API int CALL MSCVR_BeginFrame(PoseInfo* pose) {
     }
     Lock lock;
     if (!initialized || !vrSystem || !compositor || !pose) return -1;
+    if (frameError) return frameError;
     if ((leftResult && leftResult != vr::EVRCompositorError_VRCompositorError_DoNotHaveFocus) ||
         (rightResult && rightResult != vr::EVRCompositorError_VRCompositorError_DoNotHaveFocus)) {
-        std::snprintf(errorText, sizeof(errorText), "SteamVR Submit failed (left %d, right %d). 104 = game and SteamVR use different GPUs; 102 = invalid texture; 105 = unsupported format.", leftResult, rightResult);
+        std::snprintf(errorText, sizeof(errorText), "SteamVR Submit failed: left %d (%s), right %d (%s). DXGI 1.1 export bridge is active; keep MSCLookVR.log for the next fix.",
+                      leftResult, compositorErrorName(leftResult), rightResult, compositorErrorName(rightResult));
         return -11;
     }
     vr::VREvent_t event;
@@ -300,24 +330,37 @@ API void __stdcall UnityRenderEvent(int eventId) {
     InterlockedIncrement(&callbacks);
     Lock lock;
     if (!initialized || !queued) return;
+    struct CompleteFrame {
+        ~CompleteFrame() {
+            queued = false;
+            InterlockedExchange(&completed, InterlockedCompareExchange(&requested, 0, 0));
+            SetEvent(frameDone);
+        }
+    } completeFrame;
+    // Only the render thread may touch either D3D11 immediate context.
+    // Unity's old device writes a resource opened from a modern DXGI 1.1
+    // export device. Wait for that GPU write before giving the image to VR.
+    if (!graphicsBridge->CopyFrame(leftTexture, rightTexture, showHud ? hudTexture : nullptr)) {
+        error(graphicsBridge->LastError());
+        frameError = -30;
+        return;
+    }
     vr::VRTextureBounds_t bounds = {0, flipEyes ? 1.0f : 0.0f, 1, flipEyes ? 0.0f : 1.0f};
-    vr::Texture_t left = {leftTexture, vr::ETextureType_TextureType_DirectX, colorSpace};
-    vr::Texture_t right = {rightTexture, vr::ETextureType_TextureType_DirectX, colorSpace};
+    vr::Texture_t left = {graphicsBridge->Texture(0), vr::ETextureType_TextureType_DirectX, colorSpace};
+    vr::Texture_t right = {graphicsBridge->Texture(1), vr::ETextureType_TextureType_DirectX, colorSpace};
     leftResult = compositor->Submit(vr::EVREye_Eye_Left, &left, &bounds, vr::EVRSubmitFlags_Submit_Default);
     rightResult = compositor->Submit(vr::EVREye_Eye_Right, &right, &bounds, vr::EVRSubmitFlags_Submit_Default);
     if (overlay && overlayHandle != vr::k_ulOverlayHandleInvalid) {
         if (showHud && hudTexture) {
-            vr::Texture_t hud = {hudTexture, vr::ETextureType_TextureType_DirectX, vr::EColorSpace_ColorSpace_Gamma};
+            vr::Texture_t hud = {graphicsBridge->Texture(2), vr::ETextureType_TextureType_DirectX, vr::EColorSpace_ColorSpace_Gamma};
             vr::VRTextureBounds_t hb = {0, flipHud ? 1.0f : 0.0f, 1, flipHud ? 0.0f : 1.0f};
             overlayResult = overlay->SetOverlayTexture(overlayHandle, &hud);
             overlay->SetOverlayTextureBounds(overlayHandle, &hb);
             if (!overlayResult) overlay->ShowOverlay(overlayHandle);
         } else overlay->HideOverlay(overlayHandle);
     }
+    graphicsBridge->Submitted();
     compositor->PostPresentHandoff();
-    queued = false;
-    InterlockedExchange(&completed, InterlockedCompareExchange(&requested, 0, 0));
-    SetEvent(frameDone);
 }
 
 API int CALL MSCVR_GetOverlayError() { Lock lock; return overlayResult; }

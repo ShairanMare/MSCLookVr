@@ -82,7 +82,7 @@ namespace MSCLookVR
                     throw new NotSupportedException("Use the Steam launch option -force-d3d11, then restart MSC. Current renderer: "+graphics);
                 source=FindSource();
                 if (source==null) throw new InvalidOperationException("No active perspective game camera found. Load a save first; CameraName can be set in MSCLookVR.ini.");
-                if (Native.MSCVR_GetAbiVersion()!=1)
+                if (Native.MSCVR_GetAbiVersion()!=2)
                     throw new InvalidOperationException("Native and managed mod versions do not match. Reinstall both mod DLLs.");
                 Native.Check(Native.MSCVR_Start());
                 nativeStarted=true;
@@ -142,6 +142,7 @@ namespace MSCLookVR
             if (firstFrame && Native.MSCVR_GetRenderCallbacks()>0) {
                 firstFrame=false;
                 Log("Render-thread stereo submission confirmed.",false);
+                Log(Native.GraphicsInfo(),false);
                 int overlayError=Native.MSCVR_GetOverlayError();
                 if (overlayError!=0) Log("SteamVR desktop panel error "+overlayError+"; the stereo world view can continue.",true);
             }

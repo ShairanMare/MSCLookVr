@@ -12,6 +12,7 @@ namespace MSCLookVR
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_Start();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern void MSCVR_Stop();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr MSCVR_LastError();
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr MSCVR_GetGraphicsInfo();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetEyeInfo(int eye, out EyeInfo info);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetRecommendedSize(out int width, out int height);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_SetEyeTextures(IntPtr left, IntPtr right, int linear, int flip);
@@ -27,7 +28,16 @@ namespace MSCLookVR
         }
         public static void Check(int code)
         {
-            if (code != 0) throw new InvalidOperationException(LastError()+" (code "+code+")");
+            if (code != 0) {
+                string details=GraphicsInfo();
+                throw new InvalidOperationException(LastError()+" (code "+code+")"+
+                    (string.IsNullOrEmpty(details) ? "" : " | "+details));
+            }
+        }
+        public static string GraphicsInfo()
+        {
+            IntPtr p=MSCVR_GetGraphicsInfo();
+            return p==IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(p);
         }
     }
 }
