@@ -179,10 +179,19 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     return TRUE;
 }
 
-API int CALL MSCVR_GetAbiVersion() { return 2; }
+API int CALL MSCVR_GetAbiVersion() { return 3; }
 API const char* CALL MSCVR_LastError() { return errorText; }
 API const char* CALL MSCVR_GetGraphicsInfo() { return graphicsBridge ? graphicsBridge->Info() : ""; }
 API int CALL MSCVR_GetRenderCallbacks() { return InterlockedCompareExchange(&callbacks, 0, 0); }
+API int CALL MSCVR_GetSubmissionStatus(int* left, int* right, uint32_t* focusPid, uint32_t* gamePid) {
+    Lock lock;
+    if (!initialized || !compositor || !left || !right || !focusPid || !gamePid) return -1;
+    *left = leftResult;
+    *right = rightResult;
+    *focusPid = compositor->GetCurrentSceneFocusProcess();
+    *gamePid = GetCurrentProcessId();
+    return 0;
+}
 
 API int CALL MSCVR_Start() {
     Lock lock;

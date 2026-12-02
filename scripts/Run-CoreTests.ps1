@@ -11,7 +11,7 @@ $work = Join-Path $project 'build\tests'
 $output = Join-Path $work 'CoreTests.exe'
 $compilerArguments = @('/nologo', '/noconfig', '/nostdlib+', '/target:exe', '/langversion:3', '/warnaserror+', "/out:$output")
 $compilerArguments += @($references | ForEach-Object { "/reference:$_" })
-$compilerArguments += @((Join-Path $project 'src\managed\VrMath.cs'), (Join-Path $project 'src\managed\Config.cs'), (Join-Path $project 'tests\CoreTests.cs'))
+$compilerArguments += @((Join-Path $project 'src\managed\VrMath.cs'), (Join-Path $project 'src\managed\Config.cs'), (Join-Path $project 'src\managed\StereoTextureLifecycle.cs'), (Join-Path $project 'tests\CoreTests.cs'), (Join-Path $project 'tests\StereoTextureTests.cs'))
 & $compiler @compilerArguments
 if ($LASTEXITCODE -ne 0) { throw "Test compilation failed (exit $LASTEXITCODE)." }
 $unity = $references | Where-Object { [IO.Path]::GetFileName($_) -eq 'UnityEngine.dll' }

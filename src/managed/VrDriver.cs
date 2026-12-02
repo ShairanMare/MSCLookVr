@@ -18,6 +18,12 @@ namespace MSCLookVR
         private readonly RenderTexture[] targets=new RenderTexture[2];
         private readonly EyeInfo[] eyeInfo=new EyeInfo[2];
         private readonly Matrix4x4[] projections=new Matrix4x4[2];
+        private StereoTextureLifecycle textureLifecycle;
+        private int eyeWidth, eyeHeight, textureRecoveries, failedTextureFrames;
+        private float nextTextureRetry, nextSubmissionReport;
+        private int previousSubmitLeft=-1, previousSubmitRight=-1;
+        private uint previousFocusPid;
+        private bool gameHasFocus=true;
         private float projectionNear=-1, projectionFar=-1;
         private Texture2D panelTexture;
         private float nextPanelCapture, messageUntil;
@@ -36,7 +42,7 @@ namespace MSCLookVR
             folder=assetsFolder;
             try { config=Config.Load(folder); }
             catch (Exception ex) { Log("Config error: "+ex.Message,true); }
-            Log("Ready. Load your save, connect Quest 3 through Steam Link, then press "+config.ToggleKey+". Unity "+Application.unityVersion+"; "+SystemInfo.graphicsDeviceVersion+"; "+SystemInfo.graphicsDeviceName,false);
+            Log("MSC Look VR 0.1.2 ready. Load your save, connect Quest 3 through Steam Link, then press "+config.ToggleKey+". Unity "+Application.unityVersion+"; "+SystemInfo.graphicsDeviceVersion+"; "+SystemInfo.graphicsDeviceName,false);
         }
 
         private IEnumerator Start()
@@ -82,7 +88,7 @@ namespace MSCLookVR
                     throw new NotSupportedException("Use the Steam launch option -force-d3d11, then restart MSC. Current renderer: "+graphics);
                 source=FindSource();
                 if (source==null) throw new InvalidOperationException("No active perspective game camera found. Load a save first; CameraName can be set in MSCLookVR.ini.");
-                if (Native.MSCVR_GetAbiVersion()!=2)
+                if (Native.MSCVR_GetAbiVersion()!=3)
                     throw new InvalidOperationException("Native and managed mod versions do not match. Reinstall both mod DLLs.");
                 Native.Check(Native.MSCVR_Start());
                 nativeStarted=true;
@@ -92,23 +98,17 @@ namespace MSCLookVR
                 float scale=config.ResolutionScale;
                 scale=Math.Min(scale,(float)config.MaxEyeDimension/Math.Max(width,height));
                 width=Math.Max(64,(int)(width*scale)); height=Math.Max(64,(int)(height*scale));
+                eyeWidth=width; eyeHeight=height;
                 for (int i=0;i<2;i++) {
                     Native.Check(Native.MSCVR_GetEyeInfo(i,out eyeInfo[i]));
-                    targets[i]=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
-                    targets[i].name="MSC Look VR "+(i==0 ? "left" : "right");
-                    targets[i].hideFlags=HideFlags.HideAndDontSave;
-                    targets[i].antiAliasing=1;
-                    targets[i].filterMode=FilterMode.Bilinear;
-                    targets[i].wrapMode=TextureWrapMode.Clamp;
-                    if (!targets[i].Create()) throw new InvalidOperationException("Could not create a VR render texture.");
-                    GameObject eye=new GameObject(targets[i].name+" camera");
-                    eye.hideFlags=HideFlags.HideAndDontSave;
-                    eye.transform.parent=transform;
-                    eyes[i]=eye.AddComponent<Camera>();
-                    eyes[i].enabled=false;
+                    targets[i]=NewEyeTarget(i);
+                    EnsureEyeCamera(i);
                 }
-                Native.Check(Native.MSCVR_SetEyeTextures(targets[0].GetNativeTexturePtr(),targets[1].GetNativeTexturePtr(),
-                    QualitySettings.activeColorSpace==ColorSpace.Linear ? 1 : 0, config.FlipEyes ? 1 : 0));
+                textureLifecycle=new StereoTextureLifecycle(new EyeFrameTarget(this,0),new EyeFrameTarget(this,1),BindRenderedEyes);
+                textureRecoveries=failedTextureFrames=0;
+                nextTextureRetry=nextSubmissionReport=0;
+                previousSubmitLeft=previousSubmitRight=-1;
+                previousFocusPid=0;
                 oldVsync=QualitySettings.vSyncCount; oldFrameRate=Application.targetFrameRate; oldBackground=Application.runInBackground;
                 performanceChanged=true;
                 QualitySettings.vSyncCount=0; Application.targetFrameRate=-1; Application.runInBackground=true;
@@ -119,7 +119,7 @@ namespace MSCLookVR
                 projectionNear=-1; projectionFar=-1;
                 if (config.AimDot) CreateAimDot();
                 vrActive=true;
-                Log("VR initialized: "+width+" x "+height+" per eye; camera "+CameraPath(source)+". Awaiting the first stereo submit. "+config.PanelKey+" panel; "+config.RecenterKey+" recenter.",false);
+                Log("VR 0.1.2 initialized: "+width+" x "+height+" per eye; camera "+CameraPath(source)+". Awaiting the first stereo submit. "+config.PanelKey+" panel; "+config.RecenterKey+" recenter.",false);
             } catch (DllNotFoundException) {
                 Log("Native plugin missing. Copy MSCLookVRNative.dll and MSCLookVR_openvr_api.dll into mysummercar_Data/Plugins, then restart MSC.",true);
                 StopVR(false);
@@ -131,6 +131,7 @@ namespace MSCLookVR
 
         private void RenderFrame()
         {
+            if (Time.realtimeSinceStartup<nextTextureRetry) return;
             Camera current=FindSource();
             if (current==null) throw new InvalidOperationException("The game camera is unavailable. VR can be enabled again after the save finishes loading.");
             if (current!=source) {
@@ -141,11 +142,12 @@ namespace MSCLookVR
             Native.Check(Native.MSCVR_BeginFrame(out pose));
             if (firstFrame && Native.MSCVR_GetRenderCallbacks()>0) {
                 firstFrame=false;
-                Log("Render-thread stereo submission confirmed.",false);
+                Log("Render-thread VR callback active. Reporting the actual SteamVR submission/focus status separately.",false);
                 Log(Native.GraphicsInfo(),false);
                 int overlayError=Native.MSCVR_GetOverlayError();
                 if (overlayError!=0) Log("SteamVR desktop panel error "+overlayError+"; the stereo world view can continue.",true);
             }
+            ReportSubmissionStatus();
             if (pose.valid!=0) {
                 Q4 rawRotation=VrMath.Rotation(pose.head);
                 V3 rawPosition=VrMath.Position(pose.head);
@@ -165,32 +167,178 @@ namespace MSCLookVR
                 }
             }
             UpdateProjection();
+            for (int i=0;i<2;i++) ConfigureEyeCamera(i);
+            int recreatedMask;
+            try {
+                if (!textureLifecycle.PrepareFrame(out recreatedMask)) {
+                    RetryTextureFrame("Could not allocate both eye targets",false);
+                    return;
+                }
+            } catch (UnityException ex) {
+                RetryTextureFrame("Unity could not restore the eye targets: "+ex.Message,true);
+                return;
+            }
+            if (recreatedMask!=0) {
+                textureRecoveries++;
+                if (textureRecoveries<=3 || textureRecoveries%30==0)
+                    Log("Eye targets created/restored ("+((recreatedMask&1)!=0 ? "left " : "")+
+                        ((recreatedMask&2)!=0 ? "right" : "")+"). Native references will be refreshed after both eye renders. "+TextureState(),false);
+            }
             Quaternion headRotation=ToUnity(lastHeadRotation);
             Vector3 offset=config.TrackPosition ? Vector3.ClampMagnitude(ToUnity(lastHeadPosition),config.MaxLeanMeters) : Vector3.zero;
             Vector3 basePosition=source.transform.position;
             Quaternion baseRotation=source.transform.rotation;
             UpdateAimDot();
+            RenderTexture previousTarget=RenderTexture.active;
+            if (previousTarget==targets[0] || previousTarget==targets[1] ||
+                (previousTarget!=null && !previousTarget.IsCreated())) previousTarget=null;
+            string renderFailure=null;
             if (aimRenderer!=null) aimRenderer.enabled=true;
             try {
                 for (int i=0;i<2;i++) {
-                    if (!targets[i].IsCreated()) throw new InvalidOperationException("The graphics device lost a VR texture. Toggle VR off and on.");
                     Camera eye=eyes[i];
-                    eye.CopyFrom(source);
                     eye.ResetWorldToCameraMatrix();
-                    eye.enabled=false;
-                    eye.targetTexture=targets[i];
-                    eye.rect=new Rect(0,0,1,1);
-                    eye.aspect=(float)targets[i].width/targets[i].height;
+                    if (eye.targetTexture!=targets[i]) eye.targetTexture=targets[i];
                     eye.projectionMatrix=projections[i];
                     eye.transform.position=basePosition+baseRotation*(offset+headRotation*ToUnity(VrMath.Position(eyeInfo[i].eyeToHead)));
                     eye.transform.rotation=baseRotation*headRotation*ToUnity(VrMath.Rotation(eyeInfo[i].eyeToHead));
                     eye.Render();
+                    textureLifecycle.EyeRendered(i);
                 }
+            } catch (UnityException ex) {
+                renderFailure=ex.Message;
             } finally {
                 if (aimRenderer!=null) aimRenderer.enabled=false;
+                RenderTexture.active=previousTarget;
+            }
+            if (renderFailure!=null) {
+                RetryTextureFrame("Unity eye rendering failed: "+renderFailure,true);
+                return;
+            }
+            try {
+                if (!textureLifecycle.PublishRenderedFrame()) {
+                    RetryTextureFrame("An eye target or native reference became invalid while rendering",false);
+                    return;
+                }
+            } catch (UnityException ex) {
+                RetryTextureFrame("Unity could not refresh the rendered texture references: "+ex.Message,true);
+                return;
             }
             Native.Check(Native.MSCVR_QueueFrame(panel ? 1 : 0));
             GL.IssuePluginEvent(Native.RenderEvent);
+            failedTextureFrames=0;
+            nextTextureRetry=0;
+        }
+
+        private sealed class EyeFrameTarget : IEyeFrameTarget
+        {
+            private readonly VrDriver owner;
+            private readonly int index;
+            public EyeFrameTarget(VrDriver driver, int eye) { owner=driver; index=eye; }
+            public bool IsCreated { get { return owner.targets[index]!=null && owner.targets[index].IsCreated(); } }
+            public bool Recreate() { return owner.RecreateEyeTarget(index); }
+            public IntPtr NativePointer() { return IsCreated ? owner.targets[index].GetNativeTexturePtr() : IntPtr.Zero; }
+        }
+
+        private RenderTexture NewEyeTarget(int index)
+        {
+            RenderTexture target=new RenderTexture(eyeWidth,eyeHeight,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+            target.name="MSC Look VR "+(index==0 ? "left" : "right");
+            target.hideFlags=HideFlags.HideAndDontSave;
+            target.antiAliasing=1;
+            target.useMipMap=false;
+            target.filterMode=FilterMode.Bilinear;
+            target.wrapMode=TextureWrapMode.Clamp;
+            return target;
+        }
+
+        private bool RecreateEyeTarget(int index)
+        {
+            if (eyes[index]!=null) eyes[index].targetTexture=null;
+            if (targets[index]==null) targets[index]=NewEyeTarget(index);
+            RenderTexture target=targets[index];
+            RenderTexture previous=RenderTexture.active;
+            if (previous==target || (previous!=null && !previous.IsCreated())) previous=null;
+            try {
+                if (RenderTexture.active==target) RenderTexture.active=null;
+                target.Release();
+                if (!target.Create()) return false;
+                RenderTexture.active=target;
+                GL.Clear(true,true,Color.black);
+                return target.IsCreated();
+            } finally { RenderTexture.active=previous; }
+        }
+
+        private void EnsureEyeCamera(int index)
+        {
+            if (eyes[index]!=null) return;
+            GameObject eye=new GameObject("MSC Look VR "+(index==0 ? "left" : "right")+" camera");
+            eye.hideFlags=HideFlags.HideAndDontSave;
+            eye.transform.parent=transform;
+            eyes[index]=eye.AddComponent<Camera>();
+            eyes[index].enabled=false;
+            eyes[index].hdr=false;
+            eyes[index].rect=new Rect(0,0,1,1);
+            eyes[index].aspect=(float)eyeWidth/eyeHeight;
+        }
+
+        private void ConfigureEyeCamera(int index)
+        {
+            EnsureEyeCamera(index);
+            Camera eye=eyes[index];
+            // Copy only view settings. CopyFrom also copies output-camera state,
+            // so avoid resetting an attached eye target on every old-Unity frame.
+            if (eye.enabled) eye.enabled=false;
+            eye.clearFlags=source.clearFlags;
+            eye.backgroundColor=source.backgroundColor;
+            eye.cullingMask=source.cullingMask;
+            if (eye.nearClipPlane!=projectionNear) eye.nearClipPlane=projectionNear;
+            if (eye.farClipPlane!=projectionFar) eye.farClipPlane=projectionFar;
+            eye.useOcclusionCulling=source.useOcclusionCulling;
+            if (eye.renderingPath!=source.renderingPath) eye.renderingPath=source.renderingPath;
+            if (eye.depthTextureMode!=source.depthTextureMode) eye.depthTextureMode=source.depthTextureMode;
+            // The share bridge deliberately uses an 8-bit, non-MSAA output.
+            if (eye.hdr) eye.hdr=false;
+        }
+
+        private void BindRenderedEyes(IntPtr left, IntPtr right)
+        {
+            Native.Check(Native.MSCVR_SetEyeTextures(left,right,
+                QualitySettings.activeColorSpace==ColorSpace.Linear ? 1 : 0,config.FlipEyes ? 1 : 0));
+        }
+
+        private void RetryTextureFrame(string reason, bool recreateBoth)
+        {
+            if (recreateBoth) textureLifecycle.RequestRecreation();
+            failedTextureFrames++;
+            string details=reason+". Attempt "+failedTextureFrames+"/8. "+TextureState();
+            if (failedTextureFrames>=8)
+                throw new InvalidOperationException("Eye textures could not be restored after 8 attempts. "+details);
+            nextTextureRetry=Time.realtimeSinceStartup+0.25f;
+            Log("Skipping this stereo frame and retrying eye-texture recovery: "+details,false);
+        }
+
+        private string TextureState()
+        {
+            return "Eyes="+eyeWidth+"x"+eyeHeight+"; created L="+
+                (targets[0]!=null && targets[0].IsCreated())+", R="+(targets[1]!=null && targets[1].IsCreated())+
+                "; screen="+Screen.width+"x"+Screen.height+"; fullscreen="+Screen.fullScreen+"; focused="+gameHasFocus+"; frame="+Time.frameCount;
+        }
+
+        private void ReportSubmissionStatus()
+        {
+            if (Native.MSCVR_GetRenderCallbacks()==0 || Time.realtimeSinceStartup<nextSubmissionReport) return;
+            nextSubmissionReport=Time.realtimeSinceStartup+1;
+            int left,right; uint focusPid,gamePid;
+            if (Native.MSCVR_GetSubmissionStatus(out left,out right,out focusPid,out gamePid)!=0) return;
+            if (left==previousSubmitLeft && right==previousSubmitRight && focusPid==previousFocusPid) return;
+            previousSubmitLeft=left; previousSubmitRight=right; previousFocusPid=focusPid;
+            string identity=" SteamVR scene PID="+focusPid+", game PID="+gamePid+".";
+            if (left==0 && right==0)
+                Log("SteamVR accepted both eye textures (left=0, right=0)."+identity,false);
+            else if (left==101 || right==101)
+                Log("SteamVR reports DoNotHaveFocus (left="+left+", right="+right+"). Hide the flat-screen theater/dashboard and activate MSC in SteamVR."+identity,false);
+            else Log("SteamVR last eye results: left="+left+", right="+right+"."+identity,false);
         }
 
         private void UpdateProjection()
@@ -313,10 +461,12 @@ namespace MSCLookVR
                 performanceChanged=false;
             }
             source=null;
+            textureLifecycle=null;
             if (announce && wasActive) Log("VR off. Normal game rendering and frame-rate settings restored.",false);
         }
         private void OnDestroy() { StopVR(false); }
         private void OnApplicationQuit() { StopVR(false); }
+        private void OnApplicationFocus(bool focused) { gameHasFocus=focused; }
         private void OnGUI()
         {
             if (Time.realtimeSinceStartup<messageUntil)

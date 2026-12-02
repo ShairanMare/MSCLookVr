@@ -21,6 +21,7 @@ namespace MSCLookVR
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_QueueFrame(int hudVisible);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetRenderCallbacks();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetOverlayError();
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetSubmissionStatus(out int left, out int right, out uint focusPid, out uint gamePid);
         public static string LastError()
         {
             IntPtr p=MSCVR_LastError();

@@ -102,6 +102,7 @@ internal static class CoreTests
                 Write(text);Throws(delegate {Config.Load(configDirectory);});
             }
         });
+        StereoTextureTests.Register(Run);
         Console.WriteLine(count+" test groups; "+failures+" failed.");
         Environment.ExitCode=failures==0 ? 0 : 1;
     }

@@ -1,8 +1,10 @@
-MSC Look VR 0.1.1 validation
+MSC Look VR 0.1.2 validation
 
 Native Windows x64 and managed .NET 3.5 builds pass with warnings-as-errors.
-Core tests execute using .NET 8 and Unity enum metadata only.
-Native bridge-policy tests execute on Linux using g++ and the production policy header.
+Core tests execute on .NET 8; Unity dependency is enum metadata only.
+Eight lifecycle regression groups use fake targets and the production
+StereoTextureLifecycle transaction; no fake graphics DLL is shipped.
+Native bridge-policy tests execute on Linux using g++ and the production header.
 
 PASS Native/managed ABI sizes
 PASS OpenVR translation flips only the Z axis
@@ -20,7 +22,15 @@ PASS Invalid projection data is rejected
 PASS Config creates rotation-only defaults
 PASS Config reads custom controls and seated lean
 PASS Config rejects NaN, bad ranges, invalid keys, duplicates and unknown settings
-16 test groups; 0 failed.
+PASS Eye resources are not published before both renders or twice per frame
+PASS Lost eye is recreated and fresh resource references replace the previous frame
+PASS A failed allocation skips publication and can recover on a later frame
+PASS Loss during rendering requires recreation and rendering again before publication
+PASS A missing native pointer skips submission and requests target recreation
+PASS Native bindings refresh every rendered pair even when addresses are reused
+PASS Loss while refreshing the first pointer prevents reading or publishing the other eye
+PASS Native binding failures propagate and cannot publish the same frame again
+24 test groups; 0 failed.
 
 PASS GPU-event completion distinguishes S_FALSE from S_OK
 PASS failed/device-removed/unexpected GPU-event results fail closed
@@ -31,18 +41,20 @@ PASS adapter matching compares both LUID fields
 PASS AMD64 / PE32+ DLL: MSCLookVR.dll
 PASS AMD64 / PE32+ DLL: MSCLookVRNative.dll
 PASS AMD64 / PE32+ DLL: MSCLookVR_openvr_api.dll
-PASS compiled native ABI function returns 2; managed version requires ABI 2
-PASS all 15 managed/Unity native entry points are exported
-PASS bridge binary imports D3D11CreateDevice and CreateDXGIFactory1
-PASS no Visual C++ redistributable DLL import dependency
-PASS bundled OpenVR runtime is unchanged from 0.1.0 / Valve v2.5.1 win64
-PASS managed version 0.1.1.0 / CLR 2 / MSCLoader 1.4.2.410; no MscModApi reference
+PASS compiled native ABI returns 3 and managed binary source requires 3
+PASS all 16 managed/Unity native entry points are exported, including submission status
+PASS native renderer retains DXGI 1.1 / D3D11 imports
+PASS graphics bridge and transfer policy source are byte-identical to 0.1.1
+PASS Valve OpenVR runtime is unchanged
+PASS managed 0.1.2.0 / CLR 2 / MSCLoader 1.4.2.410; no MscModApi reference
+PASS former immediate texture-loss shutdown and per-frame eye.CopyFrom call are absent
 
-NOT TESTED: actual D3D11 device creation, cross-device GPU copies/fences,
-Windows DLL loading, SteamVR execution, or the 0.1.1 patch in MSC/Quest 3.
-The GPU transfer and error-106 workaround require a Windows headset test.
-Windows PowerShell rebuild scripts were reviewed but not executed on Windows.
+NOT TESTED: actual Unity RenderTexture allocation/recreation, Camera.Render,
+fullscreen/focus transitions, native status IPC, Windows DLL loading,
+SteamVR texture acceptance, Quest 3 output, or the 0.1.2 patch in MSC.
+Windows PowerShell rebuild scripts were reviewed but not run on Windows.
 
-Reported 0.1.0 behavior: game camera initialized and native Submit returned
-106 for both eyes. This confirms that part of the old integration loaded;
-it does not validate the replacement GPU bridge.
+Earlier user report: DXGI bridge initialized on RTX 3080, original Factory1=no,
+export Factory1=yes, then the old managed IsCreated check shut VR down.
+The user still saw the Steam Link flat-screen view. The old callback log
+did not establish actual accepted eye textures or visible stereo output.
