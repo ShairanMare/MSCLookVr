@@ -1,26 +1,15 @@
-# Generated build and test output
+# Local build and editor output; supplied DLLs stay tracked.
 /build/
-/dist/
-/bin/
-/obj/
-
-# Local IDE settings
-.vs/
-.vscode/
+/.vs/
+/.idea/
+/.vscode/
 *.user
 *.suo
-
-# Compiler intermediates
-*.obj
 *.pdb
+*.obj
 *.ilk
 *.exp
-*.lib
-
-# Local caches and system files
-__pycache__/
-*.pyc
+/Assets/MSCLookVR/
+*.log
 .DS_Store
 Thumbs.db
-
-# Supplied release DLLs in GameFiles/ are intentionally kept in Git.

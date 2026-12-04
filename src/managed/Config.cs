@@ -12,7 +12,7 @@ namespace MSCLookVR
         public int MaxEyeDimension=2048;
         public bool TrackPosition=false;
         public float MaxLeanMeters=0.35f;
-        public bool FlipEyes=false;
+        public bool FlipEyes=true;
         public bool FlipPanel=true;
         public bool PanelOnStart=false;
         public int PanelFramesPerSecond=10;
@@ -29,10 +29,10 @@ namespace MSCLookVR
             string path=Path.Combine(folder,FileName);
             if (!File.Exists(path)) {
                 File.WriteAllText(path,
-                    "# MSC Look VR 0.1.2 - edit while VR is off; F8 reloads this file.\r\n"+
+                    "# MSC Look VR 0.1.3 - edit while VR is off; F8 reloads this file.\r\n"+
                     "ResolutionScale=0.70\r\nMaxEyeDimension=2048\r\n"+
                     "# false gives rotation-only head tracking.\r\nTrackPosition=false\r\nMaxLeanMeters=0.35\r\n"+
-                    "FlipEyes=false\r\nFlipPanel=true\r\nPanelOnStart=false\r\nPanelFramesPerSecond=10\r\n"+
+                    "FlipEyes=true\r\nFlipPanel=true\r\nPanelOnStart=false\r\nPanelFramesPerSecond=10\r\n"+
                     "AimDot=true\r\nCameraName=FPSCamera\r\nToggleKey=F8\r\nPanelKey=F9\r\nRecenterKey=F10\r\n");
                 return c;
             }

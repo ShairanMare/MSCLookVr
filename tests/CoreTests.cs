@@ -16,6 +16,8 @@ internal static class CoreTests
             Equal(48,Marshal.SizeOf(typeof(Matrix34)));
             Equal(64,Marshal.SizeOf(typeof(EyeInfo)));
             Equal(52,Marshal.SizeOf(typeof(PoseInfo)));
+            Equal(64,Marshal.SizeOf(typeof(Matrix44)));
+            Equal(60,(int)Marshal.OffsetOf(typeof(Matrix44),"m33"));
             Equal(48,(int)Marshal.OffsetOf(typeof(PoseInfo),"valid"));
         });
         Run("OpenVR translation flips only the Z axis",delegate {
@@ -64,29 +66,29 @@ internal static class CoreTests
             Q4 expected=VrMath.Rotation(m);
             for(int i=0;i<1000;i++) SameRotation(expected,VrMath.Rotation(m));
         });
-        Run("Asymmetric frustum maps its edges to the correct eye image",delegate {
-            EyeInfo e=new EyeInfo(); e.left=-0.8f;e.right=1.2f;e.top=-1.1f;e.bottom=0.9f;
-            float n=0.1f;float[] m=VrMath.Projection(e,n,100);
-            Near(-1,NdcX(m,e.left*n,-n)); Near(1,NdcX(m,e.right*n,-n));
-            Near(1,NdcY(m,-e.top*n,-n)); Near(-1,NdcY(m,-e.bottom*n,-n));
+        Run("Runtime asymmetric projection preserves the actual eye frustum",delegate {
+            Matrix44 e=ProjectionFixture();e.m00=1;e.m02=0.2f;e.m11=1;e.m12=-0.1f;
+            float n=0.1f;float[] m=VrMath.ProjectionFromRuntime(e,n,100);
+            Near(-1,NdcX(m,-0.8f*n,-n));Near(1,NdcX(m,1.2f*n,-n));
+            Near(1,NdcY(m,0.9f*n,-n));Near(-1,NdcY(m,-1.1f*n,-n));
         });
         Run("Near/far depth maps to Unity's expected projection range",delegate {
-            EyeInfo e=new EyeInfo();e.left=-1;e.right=1;e.top=-1;e.bottom=1;
-            float[] m=VrMath.Projection(e,0.02f,2000);
+            Matrix44 e=ProjectionFixture();
+            float[] m=VrMath.ProjectionFromRuntime(e,0.02f,2000);
             Near(-1,NdcZ(m,-0.02f));Near(1,NdcZ(m,-2000));
         });
         Run("Invalid projection data is rejected",delegate {
-            EyeInfo e=new EyeInfo();
-            Throws(delegate { VrMath.Projection(e,0.1f,100); });
-            e.left=-1;e.right=1;e.top=-1;e.bottom=1;
-            Throws(delegate { VrMath.Projection(e,0,100); });
-            Throws(delegate { VrMath.Projection(e,1,0.5f); });
+            Matrix44 e=new Matrix44();
+            Throws(delegate { VrMath.ProjectionFromRuntime(e,0.1f,100); });
+            e=ProjectionFixture();
+            Throws(delegate { VrMath.ProjectionFromRuntime(e,0,100); });
+            Throws(delegate { VrMath.ProjectionFromRuntime(e,1,0.5f); });
         });
         Run("Config creates rotation-only defaults",delegate {
             string path=Path.Combine(configDirectory,Config.FileName);
             if(File.Exists(path))File.Delete(path);
             Config c=Config.Load(configDirectory);
-            if(c.TrackPosition || c.PanelOnStart || !File.Exists(path))throw new Exception("Unexpected defaults");
+            if(c.TrackPosition || c.PanelOnStart || !c.FlipEyes || !File.Exists(path))throw new Exception("Unexpected defaults");
             Near(0.7f,c.ResolutionScale);
         });
         Run("Config reads custom controls and seated lean",delegate {
@@ -103,6 +105,7 @@ internal static class CoreTests
             }
         });
         StereoTextureTests.Register(Run);
+        ProjectionViewTests.Register(Run);
         Console.WriteLine(count+" test groups; "+failures+" failed.");
         Environment.ExitCode=failures==0 ? 0 : 1;
     }
@@ -113,6 +116,7 @@ internal static class CoreTests
         catch(Exception ex){failures++;Console.WriteLine("FAIL "+name+": "+ex.Message);}
     }
     private static Matrix34 Identity(){Matrix34 m=new Matrix34();m.m00=m.m11=m.m22=1;return m;}
+    private static Matrix44 ProjectionFixture(){Matrix44 m=new Matrix44();m.m00=m.m11=1;m.m32=-1;return m;}
     private static Q4 Axis(float x,float y,float z,double degrees)
     { double a=degrees*Math.PI/360;return new Q4(x*(float)Math.Sin(a),y*(float)Math.Sin(a),z*(float)Math.Sin(a),(float)Math.Cos(a)); }
     private static void Near(float a,float b){if(float.IsNaN(b)||Math.Abs(a-b)>0.0001f)throw new Exception("Expected "+a+", got "+b);}

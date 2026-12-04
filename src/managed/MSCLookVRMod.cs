@@ -11,9 +11,9 @@ namespace MSCLookVR
         private GameObject host;
         public override string ID { get { return "MSCLookVR"; } }
         public override string Name { get { return "MSC Look VR (experimental)"; } }
-        public override string Author { get { return "MSCLookVR"; } }
-        public override string Version { get { return "0.1.2"; } }
-        public override string Description { get { return "Experimental seated SteamVR view with normal game controls. F8: VR, F9: desktop panel, F10: recenter. Headset testing required."; } }
+        public override string Author { get { return "OpenAI ChatGPT"; } }
+        public override string Version { get { return "0.1.3"; } }
+        public override string Description { get { return "Experimental seated SteamVR view with normal game controls. F8: VR, F9: desktop panel, F10: recenter. AI-generated; headset testing required."; } }
 
         public override void ModSetup()
         {

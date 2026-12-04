@@ -1,5 +1,5 @@
-MSC LOOK VR 0.1.2 - EXPERIMENTAL
-Eye-texture recovery patch, retaining the earlier error-106 graphics bridge.
+MSC LOOK VR 0.1.3 - EXPERIMENTAL
+Projection and tracked-view patch for off-centre/head-motion stretching.
 Quest 3 through Steam Link / SteamVR; 64-bit Windows 10 or 11.
 MSCLoader 1.4.2. MscModApi.dll 1.4.3 can stay installed.
 
@@ -14,18 +14,24 @@ MSCLookVRNative.dll in mysummercar_Data\Plugins with this version's files.
 Keep your existing configuration and MSCLookVR_openvr_api.dll (unchanged).
 Restart MSC and try F8 again. The two changed DLLs must be updated together.
 
-This patch restores uncreated eye textures, renders both eyes again, then
-refreshes the native texture references before submitting a frame. It also
-reports the actual SteamVR Submit results and scene-focus process ID.
+Keep FlipEyes=true in Assets\MSCLookVR\MSCLookVR.ini. The two new mod DLLs
+must be installed together (native ABI 4); the Valve runtime is unchanged.
 
-If the headset stays in the flat-screen view, inspect MSCLookVR.log for:
-  SteamVR accepted both eye textures (left=0, right=0)
-  or SteamVR reports DoNotHaveFocus (left/right=101).
-For focus error 101, hide the flat-screen theater/dashboard and activate
-MSC in SteamVR. Keep the MSC desktop window focused for normal controls.
-The old callback-confirmation message alone did not prove a VR image.
+This version gets each eye projection directly from SteamVR, applies an
+explicit tracked view at the camera callbacks, and tags each submitted
+pair with the pose used to render it. It retains the GPU bridge and
+lost-texture recovery. No gaze-driven mouse input is added.
 
-If it still fails, send Assets\MSCLookVR\MSCLookVR.log from your Mods folder.
+After F8, look away from the original mouse aim dot and test slow head
+turns. If stretching remains, keep MSCLookVR.log and note whether it
+continues while your head is still or only happens during movement.
+The log includes projection/view checks and frame-cadence information.
+
+If the headset stays in flat-screen mode, look for actual Submit/focus
+results in the log. For DoNotHaveFocus / 101, hide the theater/dashboard
+and activate MSC. Keep the MSC desktop window focused for normal inputs.
+
+If needed, send Assets\MSCLookVR\MSCLookVR.log from your Mods folder.
 
 INSTALL (CLOSE THE GAME FIRST)
 
@@ -70,7 +76,7 @@ The first game load creates these in your actual Mods folder:
   Assets\MSCLookVR\MSCLookVR.log
 
 Rotation-only tracking is the default. Optional lean: TrackPosition=true.
-Upside-down eye image: change FlipEyes=true while VR is off, then press F8.
+Upside-down eye image: check FlipEyes=true while VR is off, then press F8.
 Upside-down panel: change FlipPanel=false.
 Low frame rate: turn F9 off; lower ResolutionScale to 0.5; use a smaller
 desktop game window. Start with a 1280x720 desktop window for the panel.

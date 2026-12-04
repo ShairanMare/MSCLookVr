@@ -14,11 +14,12 @@ namespace MSCLookVR
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr MSCVR_LastError();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr MSCVR_GetGraphicsInfo();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetEyeInfo(int eye, out EyeInfo info);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetEyeProjection(int eye, float near, float far, out Matrix44 projection);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetRecommendedSize(out int width, out int height);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_SetEyeTextures(IntPtr left, IntPtr right, int linear, int flip);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_SetHudTexture(IntPtr texture, int flip);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_BeginFrame(out PoseInfo pose);
-        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_QueueFrame(int hudVisible);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_QueueFrame(int hudVisible, ref Matrix34 trackingRenderPose, int discontinuity);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetRenderCallbacks();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetOverlayError();
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] public static extern int MSCVR_GetSubmissionStatus(out int left, out int right, out uint focusPid, out uint gamePid);

@@ -14,6 +14,19 @@ namespace MSCLookVR
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct Matrix44
+    {
+        public float m00,m01,m02,m03;
+        public float m10,m11,m12,m13;
+        public float m20,m21,m22,m23;
+        public float m30,m31,m32,m33;
+        public float[] Rows()
+        {
+            return new float[] {m00,m01,m02,m03,m10,m11,m12,m13,m20,m21,m22,m23,m30,m31,m32,m33};
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct EyeInfo
     {
         public Matrix34 eyeToHead;
@@ -89,21 +102,43 @@ namespace MSCLookVR
             return new Q4(0,(float)Math.Sin(angle),0,(float)Math.Cos(angle));
         }
 
-        public static float[] Projection(EyeInfo eye, float near, float far)
+        public static float[] ProjectionFromRuntime(Matrix44 runtime, float near, float far)
         {
-            if (near <= 0 || far <= near || eye.right <= eye.left || eye.bottom <= eye.top)
-                throw new ArgumentException("Invalid headset projection or camera clip distances.");
-            // Unity Camera.projectionMatrix expects an OpenGL-style projection.
-            // Unity performs the D3D clip-space conversion when rendering.
-            float[] m=new float[16];
-            m[0]=2/(eye.right-eye.left);
-            m[2]=(eye.right+eye.left)/(eye.right-eye.left);
-            m[5]=2/(eye.bottom-eye.top);
-            m[6]=-(eye.top+eye.bottom)/(eye.bottom-eye.top);
+            if (!Finite(near) || !Finite(far) || near<=0 || far<=near)
+                throw new ArgumentException("Invalid camera clip distances.");
+            float[] m=runtime.Rows();
+            foreach (float value in m) if (!Finite(value)) throw new ArgumentException("Non-finite SteamVR projection.");
+            if (m[0]<=0 || m[5]<=0 || Math.Abs(m[12])>0.0001f || Math.Abs(m[13])>0.0001f ||
+                Math.Abs(m[14]+1)>0.0001f || Math.Abs(m[15])>0.0001f)
+                throw new ArgumentException("Unexpected SteamVR projection convention.");
+            // Preserve the runtime's exact focal scales, skew and lens offsets.
+            // Do NOT reconstruct Y from GetProjectionRaw's misleading top/bottom
+            // names. Normalize only depth to Unity Camera's OpenGL clip range;
+            // Unity will do its own GPU/RenderTexture conversion.
+            m[8]=m[9]=0;
             m[10]=-(far+near)/(far-near);
             m[11]=-2*far*near/(far-near);
-            m[14]=-1;
             return m;
         }
+
+        public static float[] ViewFromPose(V3 position,Q4 rotation)
+        {
+            float length=(float)Math.Sqrt(rotation.x*rotation.x+rotation.y*rotation.y+rotation.z*rotation.z+rotation.w*rotation.w);
+            if (!Finite(length) || length<0.00001f || !Finite(position.x) || !Finite(position.y) || !Finite(position.z))
+                throw new ArgumentException("Invalid eye pose.");
+            float x=rotation.x/length,y=rotation.y/length,z=rotation.z/length,w=rotation.w/length;
+            // Unity world -> OpenGL camera: Z reflection * inverse rigid pose.
+            float[] m=new float[16];
+            m[0]=1-2*(y*y+z*z); m[1]=2*(x*y+z*w); m[2]=2*(x*z-y*w);
+            m[4]=2*(x*y-z*w); m[5]=1-2*(x*x+z*z); m[6]=2*(y*z+x*w);
+            m[8]=-2*(x*z+y*w); m[9]=-2*(y*z-x*w); m[10]=-(1-2*(x*x+y*y));
+            m[3]=-(m[0]*position.x+m[1]*position.y+m[2]*position.z);
+            m[7]=-(m[4]*position.x+m[5]*position.y+m[6]*position.z);
+            m[11]=-(m[8]*position.x+m[9]*position.y+m[10]*position.z);
+            m[15]=1;
+            return m;
+        }
+
+        private static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     }
 }

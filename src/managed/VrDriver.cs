@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Diagnostics;
 using MSCLoader;
 using UnityEngine;
 
@@ -15,9 +16,15 @@ namespace MSCLookVR
         private Camera source;
         private float nextCameraSearch;
         private readonly Camera[] eyes=new Camera[2];
+        private readonly EyeRenderGuard[] eyeGuards=new EyeRenderGuard[2];
         private readonly RenderTexture[] targets=new RenderTexture[2];
         private readonly EyeInfo[] eyeInfo=new EyeInfo[2];
         private readonly Matrix4x4[] projections=new Matrix4x4[2];
+        private readonly float[] opticalAspect=new float[2],opticalFov=new float[2];
+        private float nextLensRefresh,nextMatrixReport,performanceSince;
+        private double poseQueueMilliseconds,maximumPoseQueueMilliseconds;
+        private int performanceFrames;
+        private bool waitingForTracking;
         private StereoTextureLifecycle textureLifecycle;
         private int eyeWidth, eyeHeight, textureRecoveries, failedTextureFrames;
         private float nextTextureRetry, nextSubmissionReport;
@@ -42,7 +49,7 @@ namespace MSCLookVR
             folder=assetsFolder;
             try { config=Config.Load(folder); }
             catch (Exception ex) { Log("Config error: "+ex.Message,true); }
-            Log("MSC Look VR 0.1.2 ready. Load your save, connect Quest 3 through Steam Link, then press "+config.ToggleKey+". Unity "+Application.unityVersion+"; "+SystemInfo.graphicsDeviceVersion+"; "+SystemInfo.graphicsDeviceName,false);
+            Log("MSC Look VR 0.1.3 ready. Load your save, connect Quest 3 through Steam Link, then press "+config.ToggleKey+". Unity "+Application.unityVersion+"; "+SystemInfo.graphicsDeviceVersion+"; "+SystemInfo.graphicsDeviceName,false);
         }
 
         private IEnumerator Start()
@@ -88,7 +95,7 @@ namespace MSCLookVR
                     throw new NotSupportedException("Use the Steam launch option -force-d3d11, then restart MSC. Current renderer: "+graphics);
                 source=FindSource();
                 if (source==null) throw new InvalidOperationException("No active perspective game camera found. Load a save first; CameraName can be set in MSCLookVR.ini.");
-                if (Native.MSCVR_GetAbiVersion()!=3)
+                if (Native.MSCVR_GetAbiVersion()!=4)
                     throw new InvalidOperationException("Native and managed mod versions do not match. Reinstall both mod DLLs.");
                 Native.Check(Native.MSCVR_Start());
                 nativeStarted=true;
@@ -109,6 +116,10 @@ namespace MSCLookVR
                 nextTextureRetry=nextSubmissionReport=0;
                 previousSubmitLeft=previousSubmitRight=-1;
                 previousFocusPid=0;
+                nextLensRefresh=nextMatrixReport=0;
+                performanceSince=Time.realtimeSinceStartup;
+                performanceFrames=0;poseQueueMilliseconds=maximumPoseQueueMilliseconds=0;
+                waitingForTracking=false;
                 oldVsync=QualitySettings.vSyncCount; oldFrameRate=Application.targetFrameRate; oldBackground=Application.runInBackground;
                 performanceChanged=true;
                 QualitySettings.vSyncCount=0; Application.targetFrameRate=-1; Application.runInBackground=true;
@@ -119,7 +130,7 @@ namespace MSCLookVR
                 projectionNear=-1; projectionFar=-1;
                 if (config.AimDot) CreateAimDot();
                 vrActive=true;
-                Log("VR 0.1.2 initialized: "+width+" x "+height+" per eye; camera "+CameraPath(source)+". Awaiting the first stereo submit. "+config.PanelKey+" panel; "+config.RecenterKey+" recenter.",false);
+                Log("VR 0.1.3 initialized: "+width+" x "+height+" per eye; camera "+CameraPath(source)+". Awaiting the first stereo submit. "+config.PanelKey+" panel; "+config.RecenterKey+" recenter.",false);
             } catch (DllNotFoundException) {
                 Log("Native plugin missing. Copy MSCLookVRNative.dll and MSCLookVR_openvr_api.dll into mysummercar_Data/Plugins, then restart MSC.",true);
                 StopVR(false);
@@ -132,14 +143,17 @@ namespace MSCLookVR
         private void RenderFrame()
         {
             if (Time.realtimeSinceStartup<nextTextureRetry) return;
+            bool discontinuity=firstFrame;
             Camera current=FindSource();
             if (current==null) throw new InvalidOperationException("The game camera is unavailable. VR can be enabled again after the save finishes loading.");
             if (current!=source) {
                 source=current; projectionNear=-1;
+                discontinuity=true;
                 Log("Camera changed to "+CameraPath(source),false);
             }
             PoseInfo pose;
             Native.Check(Native.MSCVR_BeginFrame(out pose));
+            long poseTimestamp=Stopwatch.GetTimestamp();
             if (firstFrame && Native.MSCVR_GetRenderCallbacks()>0) {
                 firstFrame=false;
                 Log("Render-thread VR callback active. Reporting the actual SteamVR submission/focus status separately.",false);
@@ -148,6 +162,16 @@ namespace MSCLookVR
                 if (overlayError!=0) Log("SteamVR desktop panel error "+overlayError+"; the stereo world view can continue.",true);
             }
             ReportSubmissionStatus();
+            if (pose.valid==0) {
+                if (!waitingForTracking) Log("Waiting for a valid headset pose; no untracked eye image will be queued.",false);
+                waitingForTracking=true;
+                return;
+            }
+            if (waitingForTracking) {
+                Log("Valid headset tracking resumed.",false);
+                waitingForTracking=false;
+                discontinuity=true;
+            }
             if (pose.valid!=0) {
                 Q4 rawRotation=VrMath.Rotation(pose.head);
                 V3 rawPosition=VrMath.Position(pose.head);
@@ -155,6 +179,7 @@ namespace MSCLookVR
                     inverseReferenceYaw=VrMath.YawOnly(rawRotation).Inverse;
                     referencePosition=rawPosition;
                     calibrated=true; pendingRecenter=false;
+                    discontinuity=true;
                 }
                 lastHeadRotation=inverseReferenceYaw*rawRotation;
                 lastHeadPosition=inverseReferenceYaw.Rotate(rawPosition-referencePosition);
@@ -166,7 +191,7 @@ namespace MSCLookVR
                     Log("Desktop panel disabled: "+ex.Message,true);
                 }
             }
-            UpdateProjection();
+            if (UpdateProjection()) discontinuity=true;
             for (int i=0;i<2;i++) ConfigureEyeCamera(i);
             int recreatedMask;
             try {
@@ -197,11 +222,14 @@ namespace MSCLookVR
             try {
                 for (int i=0;i<2;i++) {
                     Camera eye=eyes[i];
-                    eye.ResetWorldToCameraMatrix();
                     if (eye.targetTexture!=targets[i]) eye.targetTexture=targets[i];
-                    eye.projectionMatrix=projections[i];
                     eye.transform.position=basePosition+baseRotation*(offset+headRotation*ToUnity(VrMath.Position(eyeInfo[i].eyeToHead)));
                     eye.transform.rotation=baseRotation*headRotation*ToUnity(VrMath.Rotation(eyeInfo[i].eyeToHead));
+                    Vector3 eyePosition=eye.transform.position;
+                    Quaternion eyeRotation=eye.transform.rotation;
+                    Matrix4x4 view=ToMatrix(VrMath.ViewFromPose(new V3(eyePosition.x,eyePosition.y,eyePosition.z),
+                        new Q4(eyeRotation.x,eyeRotation.y,eyeRotation.z,eyeRotation.w)));
+                    eyeGuards[i].Prepare(eye,projections[i],view);
                     eye.Render();
                     textureLifecycle.EyeRendered(i);
                 }
@@ -211,6 +239,7 @@ namespace MSCLookVR
                 if (aimRenderer!=null) aimRenderer.enabled=false;
                 RenderTexture.active=previousTarget;
             }
+            ReportEyeMatrices();
             if (renderFailure!=null) {
                 RetryTextureFrame("Unity eye rendering failed: "+renderFailure,true);
                 return;
@@ -224,8 +253,9 @@ namespace MSCLookVR
                 RetryTextureFrame("Unity could not refresh the rendered texture references: "+ex.Message,true);
                 return;
             }
-            Native.Check(Native.MSCVR_QueueFrame(panel ? 1 : 0));
+            Native.Check(Native.MSCVR_QueueFrame(panel ? 1 : 0,ref pose.head,discontinuity ? 1 : 0));
             GL.IssuePluginEvent(Native.RenderEvent);
+            RecordFrameTiming(poseTimestamp);
             failedTextureFrames=0;
             nextTextureRetry=0;
         }
@@ -276,6 +306,7 @@ namespace MSCLookVR
             eye.hideFlags=HideFlags.HideAndDontSave;
             eye.transform.parent=transform;
             eyes[index]=eye.AddComponent<Camera>();
+            eyeGuards[index]=eye.AddComponent<EyeRenderGuard>();
             eyes[index].enabled=false;
             eyes[index].hdr=false;
             eyes[index].rect=new Rect(0,0,1,1);
@@ -299,6 +330,8 @@ namespace MSCLookVR
             if (eye.depthTextureMode!=source.depthTextureMode) eye.depthTextureMode=source.depthTextureMode;
             // The share bridge deliberately uses an 8-bit, non-MSAA output.
             if (eye.hdr) eye.hdr=false;
+            if (opticalAspect[index]>0 && eye.aspect!=opticalAspect[index]) eye.aspect=opticalAspect[index];
+            if (opticalFov[index]>0 && eye.fieldOfView!=opticalFov[index]) eye.fieldOfView=opticalFov[index];
         }
 
         private void BindRenderedEyes(IntPtr left, IntPtr right)
@@ -341,18 +374,71 @@ namespace MSCLookVR
             else Log("SteamVR last eye results: left="+left+", right="+right+"."+identity,false);
         }
 
-        private void UpdateProjection()
+        private bool UpdateProjection()
         {
             float near=Math.Max(0.02f,source.nearClipPlane);
             float far=Math.Max(near+1,source.farClipPlane);
-            if (near==projectionNear && far==projectionFar) return;
+            if (near==projectionNear && far==projectionFar && Time.realtimeSinceStartup<nextLensRefresh) return false;
+            bool changed=near!=projectionNear || far!=projectionFar;
+            nextLensRefresh=Time.realtimeSinceStartup+2;
             for (int i=0;i<2;i++) {
-                float[] values=VrMath.Projection(eyeInfo[i],near,far);
-                Matrix4x4 m=new Matrix4x4();
-                for (int row=0;row<4;row++) for (int col=0;col<4;col++) m[row,col]=values[row*4+col];
-                projections[i]=m;
+                Native.Check(Native.MSCVR_GetEyeInfo(i,out eyeInfo[i]));
+                Matrix44 runtime;
+                Native.Check(Native.MSCVR_GetEyeProjection(i,near,far,out runtime));
+                Matrix4x4 projection=ToMatrix(VrMath.ProjectionFromRuntime(runtime,near,far));
+                bool lensChanged=MatrixDifference(projections[i],projection)>0.0001f;
+                if (lensChanged || changed) {
+                    Log("SteamVR "+(i==0 ? "left" : "right")+" projection: fx="+runtime.m00+", fy="+runtime.m11+
+                        ", cx="+runtime.m02+", cy="+runtime.m12+"; raw L/R/T/B="+eyeInfo[i].left+"/"+eyeInfo[i].right+"/"+eyeInfo[i].top+"/"+eyeInfo[i].bottom+".",false);
+                }
+                changed=changed || lensChanged;
+                projections[i]=projection;
+                opticalAspect[i]=runtime.m11/runtime.m00;
+                opticalFov[i]=(float)(2*Math.Atan(1/runtime.m11)*180/Math.PI);
             }
             projectionNear=near; projectionFar=far;
+            return changed;
+        }
+
+        private void ReportEyeMatrices()
+        {
+            if (Time.realtimeSinceStartup<nextMatrixReport) return;
+            nextMatrixReport=Time.realtimeSinceStartup+10;
+            for (int i=0;i<2;i++) {
+                EyeRenderGuard guard=eyeGuards[i];
+                Log("Eye "+i+" pre-render callback="+guard.SawPreRender+
+                    "; projection difference="+MatrixDifference(guard.ObservedProjection,projections[i])+
+                    "; view difference="+MatrixDifference(guard.ObservedView,guard.RequestedView)+
+                    "; native vertical flip="+config.FlipEyes+"; explicit view and render-pose submission enabled.",false);
+            }
+        }
+
+        private void RecordFrameTiming(long poseTimestamp)
+        {
+            double milliseconds=(Stopwatch.GetTimestamp()-poseTimestamp)*1000.0/Stopwatch.Frequency;
+            poseQueueMilliseconds+=milliseconds;
+            maximumPoseQueueMilliseconds=Math.Max(maximumPoseQueueMilliseconds,milliseconds);
+            performanceFrames++;
+            float elapsed=Time.realtimeSinceStartup-performanceSince;
+            if (elapsed<5) return;
+            Log("Stereo queue cadence="+(performanceFrames/elapsed).ToString("F1")+" fps; CPU pose-to-queue average="+
+                (poseQueueMilliseconds/performanceFrames).ToString("F1")+" ms, maximum="+maximumPoseQueueMilliseconds.ToString("F1")+
+                " ms. These timings exclude the later native GPU copy and headset streaming.",false);
+            performanceSince=Time.realtimeSinceStartup;
+            performanceFrames=0;poseQueueMilliseconds=maximumPoseQueueMilliseconds=0;
+        }
+
+        private static Matrix4x4 ToMatrix(float[] rows)
+        {
+            Matrix4x4 m=new Matrix4x4();
+            for(int row=0;row<4;row++)for(int col=0;col<4;col++)m[row,col]=rows[row*4+col];
+            return m;
+        }
+        private static float MatrixDifference(Matrix4x4 a,Matrix4x4 b)
+        {
+            float result=0;
+            for(int row=0;row<4;row++)for(int col=0;col<4;col++)result=Math.Max(result,Math.Abs(a[row,col]-b[row,col]));
+            return result;
         }
 
         private void CapturePanel()
@@ -451,6 +537,7 @@ namespace MSCLookVR
             }
             for (int i=0;i<2;i++) {
                 if (eyes[i]!=null) { UnityEngine.Object.Destroy(eyes[i].gameObject); eyes[i]=null; }
+                eyeGuards[i]=null;
                 if (targets[i]!=null) { targets[i].Release(); UnityEngine.Object.Destroy(targets[i]); targets[i]=null; }
             }
             if (panelTexture!=null) { UnityEngine.Object.Destroy(panelTexture); panelTexture=null; }

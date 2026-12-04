@@ -1,0 +1,3 @@
+# Preserve supplied file bytes across platforms.
+* -text
+*.dll binary

@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <cmath>
+#include <cstddef>
 #include "D3D11ShareBridge.h"
 // Use the flat C function tables so the plugin is independent of MSVC C++ ABI.
 // The generated C header's MinGW-only bool typedef is not valid C++.
@@ -26,9 +28,13 @@ namespace vr {
 #define CALL __cdecl
 
 struct Matrix34 { float m[12]; };
+struct Matrix44 { float m[16]; };
 struct EyeInfo { Matrix34 eyeToHead; float left, right, top, bottom; };
 struct PoseInfo { Matrix34 head; int valid; };
 static_assert(sizeof(Matrix34) == 48, "matrix ABI");
+static_assert(sizeof(Matrix44) == 64, "projection ABI");
+static_assert(sizeof(vr::VRTextureWithPose_t) == 64, "pose texture ABI");
+static_assert(offsetof(vr::VRTextureWithPose_t, mDeviceToAbsoluteTracking) == 16, "pose texture prefix ABI");
 static_assert(sizeof(EyeInfo) == 64, "eye ABI");
 static_assert(sizeof(PoseInfo) == 52, "pose ABI");
 static_assert(sizeof(vr::HmdMatrix34_t) == 48, "OpenVR matrix ABI");
@@ -54,6 +60,8 @@ HANDLE frameDone = nullptr;
 volatile LONG requested = 0, completed = 0, callbacks = 0;
 bool initialized = false, queued = false, showHud = false;
 bool flipEyes = false, flipHud = true;
+vr::HmdMatrix34_t trackingRenderPose = {};
+bool frameDiscontinuity = false;
 int leftResult = 0, rightResult = 0, overlayResult = 0;
 int frameError = 0;
 // Keep the empty helper allocation for process lifetime. Release GPU objects
@@ -179,7 +187,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     return TRUE;
 }
 
-API int CALL MSCVR_GetAbiVersion() { return 3; }
+API int CALL MSCVR_GetAbiVersion() { return 4; }
 API const char* CALL MSCVR_LastError() { return errorText; }
 API const char* CALL MSCVR_GetGraphicsInfo() { return graphicsBridge ? graphicsBridge->Info() : ""; }
 API int CALL MSCVR_GetRenderCallbacks() { return InterlockedCompareExchange(&callbacks, 0, 0); }
@@ -246,6 +254,17 @@ API int CALL MSCVR_GetEyeInfo(int eye, EyeInfo* info) {
     auto matrix = vrSystem->GetEyeToHeadTransform(which);
     std::memcpy(info->eyeToHead.m, matrix.m, sizeof(info->eyeToHead.m));
     vrSystem->GetProjectionRaw(which, &info->left, &info->right, &info->top, &info->bottom);
+    return 0;
+}
+
+API int CALL MSCVR_GetEyeProjection(int eye, float nearPlane, float farPlane, Matrix44* output) {
+    Lock lock;
+    if (!initialized || !vrSystem || !output || eye<0 || eye>1 || !std::isfinite(nearPlane) ||
+        !std::isfinite(farPlane) || nearPlane<=0 || farPlane<=nearPlane) {
+        error("Invalid runtime projection request."); return -1;
+    }
+    auto projection = vrSystem->GetProjectionMatrix(static_cast<vr::EVREye>(eye), nearPlane, farPlane);
+    std::memcpy(output->m, projection.m, sizeof(output->m));
     return 0;
 }
 
@@ -319,9 +338,13 @@ API int CALL MSCVR_BeginFrame(PoseInfo* pose) {
     return 0;
 }
 
-API int CALL MSCVR_QueueFrame(int hudVisible) {
+API int CALL MSCVR_QueueFrame(int hudVisible, const Matrix34* renderPose, int discontinuity) {
     Lock lock;
     if (!initialized || queued || !leftTexture || !rightTexture) { error("VR frame is not ready to submit."); return -1; }
+    if (!renderPose) { error("Missing pose for the rendered eye pair."); return -2; }
+    for (float value : renderPose->m) if (!std::isfinite(value)) { error("Non-finite render pose."); return -3; }
+    std::memcpy(trackingRenderPose.m, renderPose->m, sizeof(renderPose->m));
+    frameDiscontinuity = discontinuity != 0;
     showHud = hudVisible != 0;
     queued = true;
     ResetEvent(frameDone);
@@ -355,10 +378,12 @@ API void __stdcall UnityRenderEvent(int eventId) {
         return;
     }
     vr::VRTextureBounds_t bounds = {0, flipEyes ? 1.0f : 0.0f, 1, flipEyes ? 0.0f : 1.0f};
-    vr::Texture_t left = {graphicsBridge->Texture(0), vr::ETextureType_TextureType_DirectX, colorSpace};
-    vr::Texture_t right = {graphicsBridge->Texture(1), vr::ETextureType_TextureType_DirectX, colorSpace};
-    leftResult = compositor->Submit(vr::EVREye_Eye_Left, &left, &bounds, vr::EVRSubmitFlags_Submit_Default);
-    rightResult = compositor->Submit(vr::EVREye_Eye_Right, &right, &bounds, vr::EVRSubmitFlags_Submit_Default);
+    vr::VRTextureWithPose_t left = {graphicsBridge->Texture(0), vr::ETextureType_TextureType_DirectX, colorSpace, trackingRenderPose};
+    vr::VRTextureWithPose_t right = {graphicsBridge->Texture(1), vr::ETextureType_TextureType_DirectX, colorSpace, trackingRenderPose};
+    int flags = vr::EVRSubmitFlags_Submit_TextureWithPose;
+    if (frameDiscontinuity) flags |= vr::EVRSubmitFlags_Submit_FrameDiscontinuty;
+    leftResult = compositor->Submit(vr::EVREye_Eye_Left, reinterpret_cast<vr::Texture_t*>(&left), &bounds, static_cast<vr::EVRSubmitFlags>(flags));
+    rightResult = compositor->Submit(vr::EVREye_Eye_Right, reinterpret_cast<vr::Texture_t*>(&right), &bounds, static_cast<vr::EVRSubmitFlags>(flags));
     if (overlay && overlayHandle != vr::k_ulOverlayHandleInvalid) {
         if (showHud && hudTexture) {
             vr::Texture_t hud = {graphicsBridge->Texture(2), vr::ETextureType_TextureType_DirectX, vr::EColorSpace_ColorSpace_Gamma};

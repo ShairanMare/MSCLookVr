@@ -1,10 +1,11 @@
-MSC Look VR 0.1.2 validation
+MSC Look VR 0.1.3 validation
 
 Native Windows x64 and managed .NET 3.5 builds pass with warnings-as-errors.
-Core tests execute on .NET 8; Unity dependency is enum metadata only.
-Eight lifecycle regression groups use fake targets and the production
-StereoTextureLifecycle transaction; no fake graphics DLL is shipped.
-Native bridge-policy tests execute on Linux using g++ and the production header.
+Core tests execute on .NET 8 with Unity enum metadata only.
+Eight new projection/view groups use calibrated projection fixtures and
+production conversion/view math across yaw/pitch/roll/translation.
+Lifecycle tests use fake targets and the production transaction.
+Native policy tests use g++ and the production bridge policy header.
 
 PASS Native/managed ABI sizes
 PASS OpenVR translation flips only the Z axis
@@ -16,7 +17,7 @@ PASS Looking vertically up does not create an undefined heading
 PASS Seated position is relative to the recenter origin
 PASS Head rotation preserves headset IPD
 PASS Repeated absolute pose conversion does not accumulate rotation
-PASS Asymmetric frustum maps its edges to the correct eye image
+PASS Runtime asymmetric projection preserves the actual eye frustum
 PASS Near/far depth maps to Unity's expected projection range
 PASS Invalid projection data is rejected
 PASS Config creates rotation-only defaults
@@ -30,7 +31,15 @@ PASS A missing native pointer skips submission and requests target recreation
 PASS Native bindings refresh every rendered pair even when addresses are reused
 PASS Loss while refreshing the first pointer prevents reading or publishing the other eye
 PASS Native binding failures propagate and cannot publish the same frame again
-24 test groups; 0 failed.
+PASS Runtime lens scales, skew and offsets are copied without reconstruction or transposition
+PASS Both signs of the runtime vertical lens offset survive unchanged
+PASS Depth conversion leaves all image-space calibration unchanged
+PASS Explicit camera view places its eye at the origin with forward along negative Z
+PASS Optical axis remains at the same calibrated pixel across yaw, pitch and roll
+PASS Off-axis headset rays retain their projected positions after head rotation
+PASS Rigid view normalizes quaternions and rejects invalid poses
+PASS Non-finite or incompatible runtime projections are rejected
+32 test groups; 0 failed.
 
 PASS GPU-event completion distinguishes S_FALSE from S_OK
 PASS failed/device-removed/unexpected GPU-event results fail closed
@@ -41,20 +50,19 @@ PASS adapter matching compares both LUID fields
 PASS AMD64 / PE32+ DLL: MSCLookVR.dll
 PASS AMD64 / PE32+ DLL: MSCLookVRNative.dll
 PASS AMD64 / PE32+ DLL: MSCLookVR_openvr_api.dll
-PASS compiled native ABI returns 3 and managed binary source requires 3
-PASS all 16 managed/Unity native entry points are exported, including submission status
-PASS native renderer retains DXGI 1.1 / D3D11 imports
-PASS graphics bridge and transfer policy source are byte-identical to 0.1.1
-PASS Valve OpenVR runtime is unchanged
-PASS managed 0.1.2.0 / CLR 2 / MSCLoader 1.4.2.410; no MscModApi reference
-PASS former immediate texture-loss shutdown and per-frame eye.CopyFrom call are absent
+PASS compiled native ABI returns 4; managed code requires 4
+PASS all 17 native entry points are exported, including runtime projection
+PASS GPU sharing bridge/policy source unchanged from the initialized 0.1.1 implementation
+PASS Valve runtime unchanged
+PASS managed 0.1.3.0 / CLR 2 / MSCLoader 1.4.2.410; no MscModApi reference
+PASS old raw-tangent projection builder removed; runtime projection, explicit views and pose-texture layout are present
 
-NOT TESTED: actual Unity RenderTexture allocation/recreation, Camera.Render,
-fullscreen/focus transitions, native status IPC, Windows DLL loading,
-SteamVR texture acceptance, Quest 3 output, or the 0.1.2 patch in MSC.
-Windows PowerShell rebuild scripts were reviewed but not run on Windows.
+NOT RUN: actual OpenVR GetProjectionMatrix execution, Unity camera callbacks,
+GPU rendering or transfer, render-pose submission in SteamVR, the 0.1.3 patch
+in MSC, headset lens distortion/reprojection, or Steam Link transport.
+No visual fix or performance result is established by these CPU tests.
+Windows rebuild scripts were reviewed but not executed on Windows.
 
-Earlier user report: DXGI bridge initialized on RTX 3080, original Factory1=no,
-export Factory1=yes, then the old managed IsCreated check shut VR down.
-The user still saw the Steam Link flat-screen view. The old callback log
-did not establish actual accepted eye textures or visible stereo output.
+Previous user report: VR view and head rotation work after enabling the
+vertical image flip, but the view stretches away from the original mouse
+aim. That report applies to the previous version, not this patch.
